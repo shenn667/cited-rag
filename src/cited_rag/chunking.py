@@ -31,6 +31,19 @@ SECRET_PATTERNS = [
     re.compile(r"sk-(live|test)-[A-Za-z0-9]{16,}"),
     re.compile(r"-----BEGIN (?:RSA )?PRIVATE KEY-----"),
     re.compile(r"(?i)\bapi[_-]?key\b\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{16,}"),
+    # SEC-01: OpenShift / Docker registry pull secrets (config.json style).
+    re.compile(r'"auths"\s*:'),
+    re.compile(r'"auth"\s*:\s*"[A-Za-z0-9+/=]{20,}"'),
+    # Long JSON/base64 credential values (tokens, passwords, client secrets).
+    re.compile(
+        r'"(?:token|password|passwd|secret|client_secret|access[_-]?key|'
+        r'refresh[_-]?token|private[_-]?key)"\s*:\s*"[A-Za-z0-9+/=._\-]{20,}"'
+    ),
+    # JWTs: the header segment always begins with "eyJ".
+    re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
+    # Provider tokens not covered above (Hugging Face, generic OpenAI-style sk-).
+    re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"),
 ]
 
 

@@ -90,6 +90,29 @@ def test_find_secrets_patterns():
     assert find_secrets("totally innocent documentation text") == []
 
 
+@pytest.mark.parametrize(
+    "sample",
+    [
+        '"auths": {"registry.example": {}}',
+        '"auth": "' + "QUJDREVG" * 4 + '"',
+        '"token": "' + "QUJDREVG" * 4 + '"',
+        '"client_secret": "' + "QUJDREVG" * 4 + '"',
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop",
+        "hf_" + "a" * 34,
+        "sk-" + "b" * 30,
+        "api_key = " + "c" * 20,
+    ],
+)
+def test_find_secrets_detects_registry_and_provider_patterns(sample):
+    """SEC-01: every new SECRET_PATTERN fires on its own minimal sample."""
+    assert find_secrets(sample)
+
+
+def test_find_secrets_ignores_bare_word_auths():
+    """The new patterns target credential *shapes*, not plain prose."""
+    assert find_secrets("the auths field in a docker config") == []
+
+
 def test_invalid_chunk_params_raise():
     with pytest.raises(ValueError):
         chunk_text_lines(["a"], "x.md", chunk_lines=0)
