@@ -84,8 +84,13 @@ def test_json_payload_shapes(retriever):
     assert payload["citations"] and payload["fidelity"] == 1.0
 
     refused = format_json_payload(generate_answer("zzz qq", [], min_score=0.9))
-    assert refused == {"answer": REFUSAL_TEXT, "citations": [],
-                       "fidelity": 0.0, "max_score": 0.0, "refused": True}
+    assert refused["answer"] == REFUSAL_TEXT
+    assert refused["citations"] == []
+    assert refused["fidelity"] == 0.0
+    assert refused["max_score"] == 0.0
+    assert refused["refused"] is True
+    # V2 additive fields
+    assert "score" in refused
 
 
 def test_split_sentences_basic():

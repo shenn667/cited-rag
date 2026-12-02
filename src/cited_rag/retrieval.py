@@ -168,8 +168,17 @@ class Retriever:
         """Map chunk id -> 1-based rank."""
         return {cid: rank + 1 for rank, cid in enumerate(order)}
 
-    def search(self, query: str, k: int = 5) -> list[dict]:
-        """Hybrid search: BM25 + cosine -> RRF -> phrase/bigram rerank -> top-k."""
+    def search(
+        self,
+        query: str,
+        k: int = 5,
+        rejected_hashes: set[str] | None = None,
+    ) -> list[dict]:
+        """Hybrid search: BM25 + cosine -> RRF -> phrase/bigram rerank -> top-k.
+
+        ``rejected_hashes`` (diff_hash SHA-256) excludes previously rejected
+        chunks from being proposed again.
+        """
         query_terms = tokenize(query)
         bm = self.bm25(query_terms)
         cos = self.cosine(query_terms)
@@ -180,8 +189,14 @@ class Retriever:
 
         query_norm = normalize(query)
         query_bi = _bigrams(query_terms)
+        rej = rejected_hashes or set()
         hits = []
         for cid, chunk in enumerate(self.chunks):
+            if rej:
+                from .state import diff_hash  # local import to avoid cycle at module load
+
+                if diff_hash(chunk.get("text", "")) in rej:
+                    continue
             rrf = rrf_score([pos_bm[cid], pos_cos[cid]])
             phrase = query_norm in normalize(chunk["text"])
             bonus = _bigram_bonus(query_bi, self._chunk_bigrams[cid])

@@ -16,6 +16,9 @@ from . import __version__
 from .eval import format_text as format_eval_text
 from .eval import run_eval
 from .generate import (
+    BLOCKED_TEXT,
+    IDENTICAL_FAILURE_LOOP,
+    REFUSAL_TEXT,
     format_json_payload,
     format_text as format_answer_text,
     generate_answer,
@@ -24,6 +27,13 @@ from .index import index_corpus, load_index
 from .llm_adapter import describe as describe_llm
 from .llm_adapter import is_enabled as llm_enabled
 from .retrieval import Retriever
+from .state import (
+    add_rejected_hashes,
+    load_state,
+    refusal_fingerprint,
+    save_state,
+    update_score,
+)
 
 DEFAULT_INDEX = os.path.join(".cited-rag", "index.json")
 DEFAULT_GOLDEN = os.path.join("eval", "golden.jsonl")
@@ -142,9 +152,54 @@ def _load_retriever(index_path: str) -> Retriever | None:
         return None
 
 
+def _is_insufficient_evidence_refusal(result: dict) -> bool:
+    if not result.get("refused") or result.get("blocked"):
+        return False
+    reason = (result.get("refusal_reason") or "").lower()
+    if reason == "insufficient_evidence":
+        return True
+    # Backward-compatible fallback
+    return result.get("max_score", 0.0) < 999 and not result.get("citations") and result.get("answer") in ([], REFUSAL_TEXT)
+
+
 def cmd_ask(args: argparse.Namespace) -> int:
     _check_k(args.k)
     _check_min_score(args.min_score)
+    state = load_state(args.index)
+    rejected_hashes = set(state.get("rejected_chunk_hashes") or [])
+
+    # Circuit-breaker: identical insufficient-evidence refusal fingerprint
+    # triggers BLOCKED without a 2nd retrieval.
+    fp = refusal_fingerprint(args.question, "refusal", REFUSAL_TEXT)
+    if (
+        state.get("last_refusal_fingerprint") == fp
+        and state.get("last_refusal_reason") == "insufficient_evidence"
+    ):
+        blocked = {
+            "answer": [],
+            "citations": [],
+            "fidelity": 0.0,
+            "max_score": 0.0,
+            "refused": True,
+            "blocked": True,
+            "reason": IDENTICAL_FAILURE_LOOP,
+            "refusal_fingerprint": fp,
+            "score": 0.0,
+            "n_failures": 1,
+        }
+        state["last_refusal_fingerprint"] = fp
+        state["last_refusal_was_blocked"] = True
+        state["last_refusal_reason"] = "insufficient_evidence"
+        update_score(state, 0.0)
+        blocked["score_last"] = state.get("score_last")
+        blocked["score_best"] = state.get("score_best")
+        save_state(args.index, state)
+        if args.json:
+            print(json.dumps(format_json_payload(blocked), ensure_ascii=False))
+        else:
+            print(format_answer_text(blocked, k=args.k, min_score=args.min_score))
+        return 1
+
     retriever = _load_retriever(args.index)
     if retriever is None:
         return 1
@@ -155,8 +210,35 @@ def cmd_ask(args: argparse.Namespace) -> int:
             "citation format unchanged.",
             file=sys.stderr,
         )
-    hits = retriever.search(args.question, k=args.k)
+    hits = retriever.search(args.question, k=args.k, rejected_hashes=rejected_hashes)
     result = generate_answer(args.question, hits, min_score=args.min_score)
+
+    # Rejection memory: low-fidelity / rejected chunks must not be reproposed.
+    rej_hashes = []
+    if result.get("refused") and result.get("refusal_reason") == "low_fidelity":
+        rej_hashes = list(result.get("rejected_chunk_hashes") or [])
+    elif result.get("fidelity", 1.0) < 0.5:
+        rej_hashes = list(result.get("rejected_chunk_hashes") or [])
+    if rej_hashes:
+        add_rejected_hashes(state, rej_hashes)
+
+    # Circuit-breaker state tracking for insufficient-evidence refusals.
+    if _is_insufficient_evidence_refusal(result):
+        cur_fp = refusal_fingerprint(args.question, "refusal", REFUSAL_TEXT)
+        state["last_refusal_fingerprint"] = cur_fp
+        state["last_refusal_was_blocked"] = False
+        state["last_refusal_reason"] = "insufficient_evidence"
+    else:
+        # Successful or other outcome resets the identical-failure loop.
+        state["last_refusal_fingerprint"] = None
+        state["last_refusal_was_blocked"] = False
+        state["last_refusal_reason"] = result.get("refusal_reason")
+
+    update_score(state, float(result.get("score", 0.0)))
+    result["score_last"] = state.get("score_last")
+    result["score_best"] = state.get("score_best")
+    save_state(args.index, state)
+
     if args.json:
         print(json.dumps(format_json_payload(result), ensure_ascii=False))
     else:
