@@ -16,8 +16,8 @@ explicitly. Install with `pip install cited-rag` — no heavy dependencies.
 
 ```bash
 pip install cited-rag
-cited-rag index ./docs --db ./index.db
-cited-rag ask "how does RRF fusion work?" --k 5 --min-score 0.35
+cited-rag index examples/docs
+cited-rag ask "how does RRF fusion work?" --k 5
 ```
 
 Ask with machine-readable output:
