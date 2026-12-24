@@ -1,5 +1,6 @@
 """CLI end-to-end tests (index / ask / eval, exit codes, JSON)."""
 import json
+from urllib.parse import unquote
 
 import pytest
 
@@ -46,6 +47,25 @@ def test_ask_json_parseable(json_index, capsys):
     assert payload["refused"] is False
     assert payload["citations"] and payload["fidelity"] == 1.0
     assert 0.0 <= payload["max_score"] <= 1.0
+
+
+def test_ask_cites_file_with_brackets(tmp_path, capsys):
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    filename = "notes [café].md"
+    (corpus / filename).write_text("Solar panels convert sunlight into electricity.\n", encoding="utf-8")
+    index = str(tmp_path / "index.json")
+    assert _run(["index", str(corpus), "--index", index])[0] == 0
+    capsys.readouterr()
+    args = ["ask", "solar panels convert sunlight", "--index", index, "--min-score", "0"]
+
+    assert _run(args)[0] == 0
+    match = CITATION_RE.search(capsys.readouterr().out)
+    assert match is not None and unquote(match[1]) == filename
+
+    assert _run([*args, "--json"])[0] == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["citations"][0]["file"] == filename
 
 
 def test_ask_refusal_exact_and_zero_citations(json_index, capsys):

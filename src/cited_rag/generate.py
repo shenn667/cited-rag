@@ -21,7 +21,8 @@ FIDELITY_THRESHOLD = 0.5
 REFUSAL_TEXT = "Insufficient evidence"
 BLOCKED_TEXT = "BLOCKED"
 IDENTICAL_FAILURE_LOOP = "IDENTICAL_FAILURE_LOOP"
-CITATION_RE = re.compile(r"\[([^\[\]]+):L(\d+)-L(\d+)\]")
+CITATION_RE = re.compile(r"\[([^\[\]\r\n]+):L(\d+)-L(\d+)\]")
+_CITATION_ESCAPES = str.maketrans({"%": "%25", "[": "%5B", "]": "%5D", "\r": "%0D", "\n": "%0A"})
 
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[\"'“”‘’(\[]?[A-Z0-9])")
 
@@ -48,7 +49,13 @@ def split_sentences(text: str) -> list[str]:
 
 
 def format_citation(chunk: dict) -> str:
-    return f"[{chunk['file']}:L{chunk['start_line']}-L{chunk['end_line']}]"
+    """Keep the marker on one line and escape its delimiters in the path.
+
+    Percent-decode the first ``CITATION_RE`` group once to recover the filename.
+    Structured JSON citations retain the original path.
+    """
+    filename = chunk["file"].translate(_CITATION_ESCAPES)
+    return f"[{filename}:L{chunk['start_line']}-L{chunk['end_line']}]"
 
 
 def compute_fidelity(sentences: list[str], chunks: list[dict]) -> float:
@@ -224,9 +231,7 @@ def format_text(result: dict, k: int, min_score: float) -> str:
     lines = []
     # Re-associate sentences with citations in order.
     for sent, cite in zip(result["answer"], result["citations"]):
-        lines.append(
-            f"{sent} [{cite['file']}:L{cite['start_line']}-L{cite['end_line']}]"
-        )
+        lines.append(f"{sent} {format_citation(cite)}")
     total = len(result["answer"])
     supported = round(result["fidelity"] * total)
     score_bits = ""

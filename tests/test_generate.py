@@ -1,16 +1,32 @@
 """Extractive generation + refusal-gate tests."""
 import re
+from urllib.parse import unquote
+
+import pytest
 
 from cited_rag.generate import (
     CITATION_RE,
     REFUSAL_TEXT,
     compute_fidelity,
+    format_citation,
     format_json_payload,
     format_text,
     generate_answer,
     select_sentences,
     split_sentences,
 )
+
+
+@pytest.mark.parametrize("filename", [
+    "two words.md", "a:b.md", "notes [v2].md", "café.md",
+    "nested/docs/guide.md", r"C:\Docs\guide.md", "literal%5B.md", "line\nbreak.md",
+])
+def test_citation_round_trips_file_names(filename):
+    citation = {"file": filename, "start_line": 3, "end_line": 9}
+    marker = format_citation(citation)
+    match = CITATION_RE.fullmatch(marker)
+    assert match is not None
+    assert (unquote(match[1]), match[2], match[3]) == (filename, "3", "9")
 
 
 def _hits(retriever, query, k=3):
